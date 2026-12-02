@@ -62,10 +62,29 @@ selectBtn.addEventListener('click', async () => {
         return;
       }
 
+      let imageUrl = response.image;
+      if (response.needsViewportCrop && response.rect) {
+        summaryText.textContent = "Capturing cross-origin graphic from viewport...";
+        const cropRes = await chrome.runtime.sendMessage({
+          action: "crop_viewport",
+          rect: response.rect
+        });
+        if (!cropRes?.success || !cropRes.image) {
+          summaryText.textContent = "Could not capture cross-origin graphic.";
+          return;
+        }
+        imageUrl = cropRes.image;
+      }
+
+      if (!imageUrl) {
+        summaryText.textContent = "Error: No image data extracted.";
+        return;
+      }
+
       summaryText.textContent = "Graphic selected! Analyzing with local AI model...";
 
       try {
-        const aiSummary = await processChartWithAI(response.image, selectedPriority);
+        const aiSummary = await processChartWithAI(imageUrl, selectedPriority);
         summaryText.textContent = aiSummary;
 
         // Save result to temporary session memory
@@ -73,7 +92,7 @@ selectBtn.addEventListener('click', async () => {
         const entry = {
           id: `mem_${Date.now()}_${inputCounter}`,
           label: `Input #${inputCounter}`,
-          image: response.image,
+          image: imageUrl,
           priority: selectedPriority,
           summary: aiSummary,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
