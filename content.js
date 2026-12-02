@@ -82,68 +82,226 @@ function enableElementPicker(sendResponse) {
   document.addEventListener('keydown', onKeyDown, true);
 }
 
-function extractElementData(element, sendResponse) {
+async function extractElementData(element, sendResponse) {
   try {
-    if (element.tagName === 'CANVAS') {
-      const dataUrl = element.toDataURL("image/png");
-      sendResponse({ success: true, image: dataUrl });
-    } else if (element.tagName === 'IMG') {
-      // If cross-origin restrictions apply, draw img to canvas to convert to base64
-      convertImgToBase64(element, (base64Data) => {
-        if (base64Data) {
-          sendResponse({ success: true, image: base64Data });
-        } else {
-          sendResponse({ success: true, image: element.src });
-        }
-      });
-    } else if (element.tagName === 'SVG' || element.closest('svg')) {
-      const svgElement = element.tagName === 'SVG' ? element : element.closest('svg');
-      const svgString = new XMLSerializer().serializeToString(svgElement);
-      const encodedSvg = `data:image/svg+xml;base64,${b64EncodeUnicode(svgString)}`;
-      sendResponse({ success: true, image: encodedSvg });
-    } else {
-      // Fallback: If user clicked a container element enclosing a chart/image
-      const innerImg = element.querySelector('img');
-      const innerCanvas = element.querySelector('canvas');
-      const innerSvg = element.querySelector('svg');
-
-      if (innerCanvas) {
-        sendResponse({ success: true, image: innerCanvas.toDataURL("image/png") });
-      } else if (innerImg) {
-        sendResponse({ success: true, image: innerImg.src });
-      } else if (innerSvg) {
-        const svgString = new XMLSerializer().serializeToString(innerSvg);
-        sendResponse({ success: true, image: `data:image/svg+xml;base64,${b64EncodeUnicode(svgString)}` });
-      } else {
-        sendResponse({ success: false, error: "Selected element does not contain a recognizable chart, image, or canvas." });
+    if (element.tagName === "CANVAS") {
+      const pngDataUrl = canvasToSafePng(element);
+      if (pngDataUrl) {
+        sendResponse({ success: true, image: pngDataUrl });
+        return;
       }
+      sendResponse({
+        success: true,
+        needsViewportCrop: true,
+        rect: getElementRect(element)
+      });
+      return;
     }
+
+    if (element.tagName === "IMG") {
+      const pngDataUrl = await imgToSafePng(element);
+      if (pngDataUrl) {
+        sendResponse({ success: true, image: pngDataUrl });
+        return;
+      }
+      sendResponse({
+        success: true,
+        needsViewportCrop: true,
+        rect: getElementRect(element)
+      });
+      return;
+    }
+
+    const svgEl = element.tagName === "SVG" ? element : element.closest("svg");
+    if (svgEl) {
+      const pngDataUrl = await svgToSafePng(svgEl);
+      sendResponse({ success: true, image: pngDataUrl });
+      return;
+    }
+
+    const innerCanvas = element.querySelector("canvas");
+    if (innerCanvas) {
+      const pngDataUrl = canvasToSafePng(innerCanvas);
+      if (pngDataUrl) {
+        sendResponse({ success: true, image: pngDataUrl });
+        return;
+      }
+      sendResponse({
+        success: true,
+        needsViewportCrop: true,
+        rect: getElementRect(innerCanvas)
+      });
+      return;
+    }
+
+    const innerImg = element.querySelector("img");
+    if (innerImg) {
+      const pngDataUrl = await imgToSafePng(innerImg);
+      if (pngDataUrl) {
+        sendResponse({ success: true, image: pngDataUrl });
+        return;
+      }
+      sendResponse({
+        success: true,
+        needsViewportCrop: true,
+        rect: getElementRect(innerImg)
+      });
+      return;
+    }
+
+    const innerSvg = element.querySelector("svg");
+    if (innerSvg) {
+      const pngDataUrl = await svgToSafePng(innerSvg);
+      sendResponse({ success: true, image: pngDataUrl });
+      return;
+    }
+
+    sendResponse({
+      success: false,
+      error: "Selected element does not contain a recognizable chart, image, or canvas."
+    });
   } catch (e) {
-    sendResponse({ success: false, error: "Unable to extract image data due to security constraints." });
+    sendResponse({
+      success: false,
+      error: "Unable to extract graphic data."
+    });
   }
 }
 
-function convertImgToBase64(img, callback) {
-  const imageObj = new Image();
-  imageObj.crossOrigin = 'Anonymous';
-  imageObj.onload = function () {
-    const canvas = document.createElement('canvas');
-    canvas.width = imageObj.naturalWidth || imageObj.width;
-    canvas.height = imageObj.naturalHeight || imageObj.height;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(imageObj, 0, 0);
-    try {
-      callback(canvas.toDataURL('image/png'));
-    } catch (err) {
-      callback(null);
-    }
+function getElementRect(el) {
+  const r = el.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  return {
+    x: r.left * dpr,
+    y: r.top * dpr,
+    width: r.width * dpr,
+    height: r.height * dpr
   };
-  imageObj.onerror = () => callback(null);
-  imageObj.src = img.src;
 }
 
-function b64EncodeUnicode(str) {
-  return btoa(encodeURIComponent(str).replace(/%([0-9A-F]{2})/g, function(toSolidBytes, hex) {
-    return String.fromCharCode('0x' + hex);
-  }));
+function canvasToSafePng(canvas) {
+  try {
+    return canvas.toDataURL("image/png");
+  } catch (_) {
+    return null;
+  }
+}
+
+async function imgToSafePng(img) {
+  if (!img.src) return null;
+
+  // 1. Try drawing the already-loaded DOM image if not tainted
+  if (img.complete && img.naturalWidth > 0) {
+    try {
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      c.getContext("2d").drawImage(img, 0, 0);
+      return c.toDataURL("image/png");
+    } catch (_) {
+      // Tainted canvas; try fetch + Blob next
+    }
+  }
+
+  // 2. Fetch as Blob (works when CORS allows or for same-origin/data URLs)
+  try {
+    const res = await fetch(img.src, { mode: "cors", credentials: "omit" });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const bitmap = await createImageBitmap(blob);
+    const c = document.createElement("canvas");
+    c.width = bitmap.width;
+    c.height = bitmap.height;
+    c.getContext("2d").drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return c.toDataURL("image/png");
+  } catch (_) {
+    return null;
+  }
+}
+
+function inlineComputedStyles(sourceEl, targetEl) {
+  const computed = window.getComputedStyle(sourceEl);
+  const props = [
+    "fill",
+    "fill-opacity",
+    "stroke",
+    "stroke-width",
+    "stroke-opacity",
+    "stroke-dasharray",
+    "opacity",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "text-anchor",
+    "color",
+    "display",
+    "visibility"
+  ];
+  const styleParts = [];
+  for (const prop of props) {
+    const val = computed.getPropertyValue(prop);
+    if (val) styleParts.push(`${prop}:${val}`);
+  }
+  if (styleParts.length > 0) {
+    const existing = targetEl.getAttribute("style");
+    targetEl.setAttribute(
+      "style",
+      existing ? `${existing};${styleParts.join(";")}` : styleParts.join(";")
+    );
+  }
+
+  const srcChildren = sourceEl.children;
+  const dstChildren = targetEl.children;
+  for (let i = 0; i < srcChildren.length; i++) {
+    if (dstChildren[i]) {
+      inlineComputedStyles(srcChildren[i], dstChildren[i]);
+    }
+  }
+}
+
+async function svgToSafePng(svgEl) {
+  const clone = svgEl.cloneNode(true);
+  inlineComputedStyles(svgEl, clone);
+
+  const rect = svgEl.getBoundingClientRect();
+  const width =
+    Math.round(rect.width) ||
+    Number(svgEl.getAttribute("width")) ||
+    800;
+  const height =
+    Math.round(rect.height) ||
+    Number(svgEl.getAttribute("height")) ||
+    600;
+
+  if (!clone.getAttribute("xmlns")) {
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  }
+  if (!clone.getAttribute("xmlns:xlink")) {
+    clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+  }
+  clone.setAttribute("width", String(width));
+  clone.setAttribute("height", String(height));
+
+  const serialized = new XMLSerializer().serializeToString(clone);
+  const svgBlob = new Blob([serialized], {
+    type: "image/svg+xml;charset=utf-8"
+  });
+  const blobUrl = URL.createObjectURL(svgBlob);
+
+  try {
+    const bitmap = await createImageBitmap(blobUrl);
+    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    return canvas.toDataURL("image/png");
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
 }
