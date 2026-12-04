@@ -2,6 +2,11 @@
 
 let baseSession = null;
 
+const MODEL_OPTIONS = {
+  expectedInputs: [{ type: "text", languages: ["en"] }, { type: "image" }],
+  expectedOutputs: [{ type: "text", languages: ["en"] }]
+};
+
 const SYSTEM_PROMPTS = {
   executive:
     "You are an expert data analyst. Look at the provided chart or graph and write a clear, concise executive summary highlighting the main takeaways.",
@@ -24,6 +29,13 @@ async function dataUrlToImageBitmap(dataUrl) {
   return await createImageBitmap(blob);
 }
 
+export async function checkModelAvailability() {
+  if (typeof LanguageModel === "undefined") {
+    return "unavailable";
+  }
+  return await LanguageModel.availability(MODEL_OPTIONS);
+}
+
 export async function initializeLocalModel(progressCallback) {
   if (baseSession) return baseSession;
 
@@ -33,12 +45,7 @@ export async function initializeLocalModel(progressCallback) {
     );
   }
 
-  const options = {
-    expectedInputs: [{ type: "text", languages: ["en"] }, { type: "image" }],
-    expectedOutputs: [{ type: "text", languages: ["en"] }]
-  };
-
-  const availability = await LanguageModel.availability(options);
+  const availability = await LanguageModel.availability(MODEL_OPTIONS);
   if (availability === "unavailable") {
     throw new Error(
       "On-device multimodal LanguageModel is unavailable on this device or Chrome configuration."
@@ -46,7 +53,7 @@ export async function initializeLocalModel(progressCallback) {
   }
 
   baseSession = await LanguageModel.create({
-    ...options,
+    ...MODEL_OPTIONS,
     monitor(m) {
       m.addEventListener("downloadprogress", (e) => {
         if (!progressCallback) return;
