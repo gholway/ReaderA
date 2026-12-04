@@ -79,6 +79,19 @@ header h2 {
   cursor: not-allowed;
 }
 
+.paste-btn {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.paste-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .hidden {
   display: none;
 }
@@ -138,7 +151,7 @@ header h2 {
 }
 
 .memory-hint {
-  margin: 0 0 8px 0;
+  margin: 6px 0 8px 0;
   font-size: 11px;
   color: #6b7280;
 }
@@ -153,7 +166,7 @@ header h2 {
   cursor: pointer;
 }
 
-.secondary-btn:hover {
+.secondary-btn:hover:not(:disabled) {
   background: #e5e7eb;
 }
 
