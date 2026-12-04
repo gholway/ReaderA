@@ -9,6 +9,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 });
 
+function clearElementHighlight(el) {
+  if (!el || el === overlayDiv) return;
+  el.style.outline = "";
+  el.style.cursor = "";
+}
+
+function isBannerTarget(target) {
+  return Boolean(overlayDiv && (target === overlayDiv || overlayDiv.contains(target)));
+}
+
 function enableElementPicker(sendResponse) {
   if (isSelecting) return;
   isSelecting = true;
@@ -26,16 +36,30 @@ function enableElementPicker(sendResponse) {
   let highlightedElement = null;
 
   function onMouseOver(e) {
-    if (e.target === overlayDiv) return;
+    if (isBannerTarget(e.target)) {
+      if (highlightedElement) {
+        clearElementHighlight(highlightedElement);
+        highlightedElement = null;
+      }
+      return;
+    }
+
+    if (highlightedElement && highlightedElement !== e.target) {
+      clearElementHighlight(highlightedElement);
+    }
+
     highlightedElement = e.target;
-    highlightedElement.style.outline = "3px solid #2563eb";
-    highlightedElement.style.cursor = "crosshair";
+    if (highlightedElement) {
+      highlightedElement.style.outline = "3px solid #2563eb";
+      highlightedElement.style.cursor = "crosshair";
+    }
   }
 
   function onMouseOut(e) {
-    if (e.target && e.target !== overlayDiv) {
-      e.target.style.outline = "";
-      e.target.style.cursor = "";
+    if (isBannerTarget(e.target)) return;
+    clearElementHighlight(e.target);
+    if (highlightedElement === e.target) {
+      highlightedElement = null;
     }
   }
 
@@ -45,10 +69,13 @@ function enableElementPicker(sendResponse) {
     document.removeEventListener('mouseout', onMouseOut, true);
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('keydown', onKeyDown, true);
-    if (overlayDiv) overlayDiv.remove();
     if (highlightedElement) {
-      highlightedElement.style.outline = "";
-      highlightedElement.style.cursor = "";
+      clearElementHighlight(highlightedElement);
+      highlightedElement = null;
+    }
+    if (overlayDiv) {
+      overlayDiv.remove();
+      overlayDiv = null;
     }
   }
 
@@ -56,14 +83,19 @@ function enableElementPicker(sendResponse) {
     e.preventDefault();
     e.stopPropagation();
 
-    if (e.target === overlayDiv) {
+    if (isBannerTarget(e.target)) {
       cleanup();
       sendResponse({ success: false, error: "Selection cancelled by user." });
       return;
     }
 
-    const target = highlightedElement;
+    const target = e.target || highlightedElement;
     cleanup();
+
+    if (!target) {
+      sendResponse({ success: false, error: "No element selected." });
+      return;
+    }
 
     // Extract asset based on type
     extractElementData(target, sendResponse);
