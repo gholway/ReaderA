@@ -1,6 +1,12 @@
 // panel.js
-import { initializeLocalModel, processChartWithAI, compareAnalyses } from './Logic.js';
+import {
+  checkModelAvailability,
+  initializeLocalModel,
+  processChartWithAI,
+  compareAnalyses
+} from './Logic.js';
 
+const initModelBtn = document.getElementById('init-model-btn');
 const selectBtn = document.getElementById('select-btn');
 const pasteBtn = document.getElementById('paste-btn');
 const summaryText = document.getElementById('summary-text');
@@ -26,22 +32,69 @@ function setActionButtonsEnabled(enabled) {
   if (pasteBtn) pasteBtn.disabled = !enabled;
 }
 
-window.addEventListener('DOMContentLoaded', async () => {
+async function runModelInitialization() {
   try {
-    statusBox.textContent = "Loading local AI model (this may take a minute on first run)...";
+    if (initModelBtn) initModelBtn.disabled = true;
+    statusBox.style.color = "#d97706";
+    statusBox.textContent = "Initializing local AI model (this may take a minute on first run)...";
+
     await initializeLocalModel((progressText) => {
       statusBox.textContent = progressText;
     });
+
     statusBox.textContent = "Local AI model ready!";
     statusBox.style.color = "#059669";
+    if (initModelBtn) initModelBtn.classList.add('hidden');
     isModelReady = true;
     setActionButtonsEnabled(true);
     updateCompareButtonState();
   } catch (err) {
     statusBox.textContent = `Failed to load model: ${err.message}`;
     statusBox.style.color = "#dc2626";
+    if (initModelBtn) {
+      initModelBtn.classList.remove('hidden');
+      initModelBtn.disabled = false;
+    }
     setActionButtonsEnabled(false);
   }
+}
+
+window.addEventListener('DOMContentLoaded', async () => {
+  try {
+    const availability = await checkModelAvailability();
+
+    if (availability === "available") {
+      await runModelInitialization();
+      return;
+    }
+
+    if (availability === "downloadable" || availability === "downloading") {
+      statusBox.style.color = "#d97706";
+      statusBox.textContent =
+        availability === "downloading"
+          ? "Local AI model download in progress. Click below to attach and finish loading."
+          : "Local AI model needs to be downloaded on first run. Click below to start.";
+      if (initModelBtn) {
+        initModelBtn.classList.remove('hidden');
+        initModelBtn.disabled = false;
+      }
+      setActionButtonsEnabled(false);
+      return;
+    }
+
+    statusBox.textContent =
+      "On-device multimodal LanguageModel is unavailable on this device or Chrome configuration.";
+    statusBox.style.color = "#dc2626";
+    setActionButtonsEnabled(false);
+  } catch (err) {
+    statusBox.textContent = `Failed to check model availability: ${err.message}`;
+    statusBox.style.color = "#dc2626";
+    setActionButtonsEnabled(false);
+  }
+});
+
+initModelBtn?.addEventListener('click', async () => {
+  await runModelInitialization();
 });
 
 function blobToDataUrl(blob) {
