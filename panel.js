@@ -2,6 +2,7 @@
 import { initializeLocalModel, processChartWithAI, compareAnalyses } from './Logic.js';
 
 const selectBtn = document.getElementById('select-btn');
+const pasteBtn = document.getElementById('paste-btn');
 const summaryText = document.getElementById('summary-text');
 const resultContainer = document.getElementById('result-container');
 const statusBox = document.getElementById('status-box');
@@ -20,6 +21,11 @@ let selectedForCompare = [];
 let inputCounter = 0;
 let isModelReady = false;
 
+function setActionButtonsEnabled(enabled) {
+  selectBtn.disabled = !enabled;
+  if (pasteBtn) pasteBtn.disabled = !enabled;
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
   try {
     statusBox.textContent = "Loading local AI model (this may take a minute on first run)...";
@@ -29,11 +35,105 @@ window.addEventListener('DOMContentLoaded', async () => {
     statusBox.textContent = "Local AI model ready!";
     statusBox.style.color = "#059669";
     isModelReady = true;
-    selectBtn.disabled = false;
+    setActionButtonsEnabled(true);
     updateCompareButtonState();
   } catch (err) {
     statusBox.textContent = `Failed to load model: ${err.message}`;
     statusBox.style.color = "#dc2626";
+    setActionButtonsEnabled(false);
+  }
+});
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Failed to read pasted image."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function analyzeImageDataUrl(imageUrl) {
+  if (!imageUrl) {
+    summaryText.textContent = "Error: No image data extracted.";
+    return;
+  }
+
+  const selectedPriority = prioritySelect ? prioritySelect.value : "executive";
+  resultContainer.classList.remove('hidden');
+  summaryText.textContent = "Graphic ready! Analyzing with local AI model...";
+
+  try {
+    const aiSummary = await processChartWithAI(imageUrl, selectedPriority);
+    summaryText.textContent = aiSummary;
+
+    // Save result to temporary session memory
+    inputCounter += 1;
+    const entry = {
+      id: `mem_${Date.now()}_${inputCounter}`,
+      label: `Input #${inputCounter}`,
+      image: imageUrl,
+      priority: selectedPriority,
+      summary: aiSummary,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+
+    memoryBank.unshift(entry);
+
+    // Auto-select the two newest items if fewer than two are selected
+    if (selectedForCompare.length < 2) {
+      selectedForCompare.push(entry.id);
+    } else {
+      selectedForCompare = [entry.id, selectedForCompare[0]];
+    }
+
+    renderMemoryBank();
+  } catch (aiError) {
+    summaryText.textContent = `AI Error: ${aiError.message}`;
+  }
+}
+
+async function extractImageBlobFromPasteEvent(event) {
+  const items = event.clipboardData?.items;
+  if (!items) return null;
+  for (const item of items) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      return item.getAsFile();
+    }
+  }
+  return null;
+}
+
+document.addEventListener('paste', async (event) => {
+  if (!isModelReady) return;
+  const blob = await extractImageBlobFromPasteEvent(event);
+  if (!blob) return;
+
+  event.preventDefault();
+  const dataUrl = await blobToDataUrl(blob);
+  await analyzeImageDataUrl(dataUrl);
+});
+
+pasteBtn?.addEventListener('click', async () => {
+  if (!isModelReady) return;
+  try {
+    if (!navigator.clipboard?.read) {
+      summaryText.textContent = "Click inside the panel and press Ctrl+V or Cmd+V to paste an image.";
+      return;
+    }
+    const clipboardItems = await navigator.clipboard.read();
+    for (const clipItem of clipboardItems) {
+      const imageType = clipItem.types.find((t) => t.startsWith('image/'));
+      if (imageType) {
+        const blob = await clipItem.getType(imageType);
+        const dataUrl = await blobToDataUrl(blob);
+        await analyzeImageDataUrl(dataUrl);
+        return;
+      }
+    }
+    summaryText.textContent = "No image found on clipboard. Copy an image or screenshot first.";
+  } catch (_) {
+    summaryText.textContent = "Click inside the panel and press Ctrl+V or Cmd+V to paste an image.";
   }
 });
 
@@ -45,8 +145,6 @@ selectBtn.addEventListener('click', async () => {
       summaryText.textContent = "Error: No active tab found.";
       return;
     }
-
-    const selectedPriority = prioritySelect ? prioritySelect.value : "executive";
 
     resultContainer.classList.remove('hidden');
     summaryText.textContent = "Click a chart, graph, or image on the webpage...";
@@ -76,41 +174,7 @@ selectBtn.addEventListener('click', async () => {
         imageUrl = cropRes.image;
       }
 
-      if (!imageUrl) {
-        summaryText.textContent = "Error: No image data extracted.";
-        return;
-      }
-
-      summaryText.textContent = "Graphic selected! Analyzing with local AI model...";
-
-      try {
-        const aiSummary = await processChartWithAI(imageUrl, selectedPriority);
-        summaryText.textContent = aiSummary;
-
-        // Save result to temporary session memory
-        inputCounter += 1;
-        const entry = {
-          id: `mem_${Date.now()}_${inputCounter}`,
-          label: `Input #${inputCounter}`,
-          image: imageUrl,
-          priority: selectedPriority,
-          summary: aiSummary,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        };
-
-        memoryBank.unshift(entry);
-
-        // Auto-select the two newest items if fewer than two are selected
-        if (selectedForCompare.length < 2) {
-          selectedForCompare.push(entry.id);
-        } else {
-          selectedForCompare = [entry.id, selectedForCompare[0]];
-        }
-
-        renderMemoryBank();
-      } catch (aiError) {
-        summaryText.textContent = `AI Error: ${aiError.message}`;
-      }
+      await analyzeImageDataUrl(imageUrl);
     });
   } catch (err) {
     summaryText.textContent = `Error: ${err.message}`;
